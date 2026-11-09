@@ -1,4 +1,5 @@
-#Vy n
+#Vy Nguyen 
+#CIS1051 Section 2
 #Final Project
 
 def main():

@@ -1,51 +1,33 @@
-# -*- coding: utf-8 -*-
-"""
-Created on Mon Nov 30 20:52:30 2026
-
-@author: thaor
-"""
-
 import tkinter as tk
 from tkinter import ttk, messagebox
 import pandas as pd
 
-# ---------------- DATA ----------------
-# Sample data only. Replace with real nutrition label info, or load a CSV
-# with pd.read_csv("cat_foods.csv").
-FOODS = pd.DataFrame([
-    {"name": "Sample Chicken Dry", "kcal_per_cup": 380, "protein_pct": 36, "fat_pct": 18,
-     "ingredients": "chicken, brown rice, chicken fat, peas, salmon oil"},
-    {"name": "Sample Salmon Dry", "kcal_per_cup": 410, "protein_pct": 34, "fat_pct": 20,
-     "ingredients": "salmon, oatmeal, pea protein, flaxseed, fish oil"},
-    {"name": "Sample Turkey Wet", "kcal_per_cup": 300, "protein_pct": 40, "fat_pct": 12,
-     "ingredients": "turkey, water, turkey liver, carrots, garlic, taurine"},
-    {"name": "Sample Beef Stew Wet", "kcal_per_cup": 260, "protein_pct": 38, "fat_pct": 10,
-     "ingredients": "beef, beef broth, potatoes, onion, chicken liver"},
-])
+# ---------- 1. Load the food data from the CSV file ----------
+# cat_foods.csv must be in the same folder as this program.
+foods = pd.read_csv("cat_foods.csv")
+foods["ingredients"] = foods["ingredients"].fillna("")   # blank ingredient lists become ""
+food_names = list(foods["name"])
 
-# Ingredients that are toxic to cats (all members of the Allium family, plus a few others)
-HARMFUL = ["onion", "garlic", "chive", "leek"]
+# ---------- 2. Settings ----------
+TOXIC_INGREDIENTS = ["onion", "garlic", "chive", "leek"]
 
-# Multipliers applied to Resting Energy Requirement (RER)
-ACTIVITY_FACTORS = {
-    "Kitten (under 4 months)": 2.5,
+ACTIVITY_LEVELS = {
     "Indoor, neutered": 1.2,
-    "Indoor, intact": 1.4,
+    "Indoor, not neutered": 1.4,
     "Outdoor / very active": 1.6,
     "Weight loss": 0.8,
 }
 
-# Breed tendencies for the fun MBTI test.
-# Each axis: positive favors the FIRST letter (E, S, T, J), negative favors the second.
-BREED_SCORES = {
-    "Siamese":           {"EI": 2,  "SN": -1, "TF": 0,  "JP": -1},
-    "Maine Coon":        {"EI": -1, "SN": 1,  "TF": 0,  "JP": 1},
-    "Persian":           {"EI": -2, "SN": 1,  "TF": -1, "JP": 2},
-    "Bengal":            {"EI": 2,  "SN": -2, "TF": -1, "JP": -1},
-    "Ragdoll":           {"EI": -1, "SN": 0,  "TF": -2, "JP": 1},
-    "British Shorthair": {"EI": -1, "SN": 1,  "TF": 1,  "JP": 2},
-    "Sphynx":            {"EI": 2,  "SN": -1, "TF": -1, "JP": -2},
-    "Domestic Shorthair": {"EI": 0, "SN": 0,  "TF": 0,  "JP": 0},
+# A starting personality type for each breed (fun, not scientific)
+BREED_TYPES = {
+    "Siamese": "ENFP",
+    "Maine Coon": "ISTJ",
+    "Persian": "ISFJ",
+    "Bengal": "ESTP",
+    "Ragdoll": "INFP",
+    "British Shorthair": "INTJ",
+    "Sphynx": "ESFP",
+    "Domestic Shorthair": "ISFP",
 }
 
 TRAIT_NAMES = {
@@ -56,199 +38,212 @@ TRAIT_NAMES = {
 }
 
 
-# ---------------- LOGIC ----------------
-def resting_energy(weight_kg):
-    """Resting Energy Requirement: RER = 70 * weight^0.75"""
-    return 70 * weight_kg ** 0.75
+# ---------- 3. Helper functions ----------
+def show_value(value, unit):
+    """Return the value with its unit, or 'not on file' if the CSV has no value."""
+    if pd.isna(value):
+        return "not on file"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)          # show 3740 instead of 3740.0
+    return f"{value}{unit}"
 
 
-def daily_calories(weight_kg, activity):
-    return resting_energy(weight_kg) * ACTIVITY_FACTORS[activity]
+def get_food(name):
+    """Return the row of the food table that has this name."""
+    return foods[foods["name"] == name].iloc[0]
 
 
-def find_harmful(ingredients):
+def find_toxic(ingredients):
+    """Return a list of toxic words found in the ingredient text."""
+    found = []
     text = ingredients.lower()
-    return [word for word in HARMFUL if word in text]
+    for word in TOXIC_INGREDIENTS:
+        if word in text:
+            found.append(word)
+    return found
 
 
-def cat_mbti(breed, weight_kg, age_years):
-    scores = {"EI": 0, "SN": 0, "TF": 0, "JP": 0}
-    for axis, value in BREED_SCORES.get(breed, {}).items():
-        scores[axis] += value
-
-    # Size adjustments
-    if weight_kg < 3.5:          # small and quick
-        scores["EI"] += 1
-    elif weight_kg > 6:          # large and laid-back
-        scores["EI"] -= 1
-        scores["JP"] += 1
-
-    # Age adjustments
-    if age_years < 1:            # playful kitten
-        scores["EI"] += 1
-    elif age_years >= 10:        # settled senior
-        scores["JP"] += 1
-
-    letters = ""
-    for axis in ["EI", "SN", "TF", "JP"]:
-        letters += axis[0] if scores[axis] >= 0 else axis[1]
-    return letters
+def calculate_calories(weight, activity):
+    """Return (RER, daily calories). RER = 70 x weight^0.75."""
+    rer = 70 * (weight ** 0.75)
+    daily = rer * ACTIVITY_LEVELS[activity]
+    return rer, daily
 
 
-def parse_positive_float(text, label):
-    try:
-        value = float(text)
-        if value <= 0:
-            raise ValueError
-        return value
-    except ValueError:
-        messagebox.showerror("Invalid input", f"Please enter a valid {label}.")
-        return None
+def make_cat_type(breed, weight, age):
+    """Start with the breed's type, then change a letter for size or age."""
+    cat_type = BREED_TYPES[breed]
+    if weight < 3.5 or age < 1:
+        cat_type = "E" + cat_type[1:]      # small or young cats are social
+    if age >= 10:
+        cat_type = cat_type[:3] + "J"      # older cats like a routine
+    return cat_type
 
 
-# ---------------- GUI ----------------
-class PawCheckApp(tk.Tk):
-    def __init__(self):
-        super().__init__()
-        self.title("PawCheck")
-        self.geometry("600x480")
+# ---------- 4. Button functions ----------
+def check_food():
+    row = get_food(food_choice.get())
 
-        notebook = ttk.Notebook(self)
-        notebook.pack(fill="both", expand=True, padx=10, pady=10)
+    text = (
+        f"{row['name']} ({row['brand']}, {row['type']})\n\n"
+        f"Calories per kg: {show_value(row['kcal_per_kg'], ' kcal')}\n"
+        f"Calories per cup: {show_value(row['kcal_per_cup'], ' kcal')}\n"
+        f"Calories per can: {show_value(row['kcal_per_can'], ' kcal')}\n"
+        f"Protein (minimum): {show_value(row['protein_min_pct'], '%')}\n"
+        f"Fat (minimum): {show_value(row['fat_min_pct'], '%')}\n"
+        f"Fiber: {show_value(row['fiber_pct'], '%')}\n\n"
+    )
 
-        for title, builder in [
-            ("Food Checker", self.build_checker),
-            ("Compare Foods", self.build_compare),
-            ("Calorie Calculator", self.build_calculator),
-            ("Cat MBTI", self.build_mbti),
-        ]:
-            frame = ttk.Frame(notebook, padding=15)
-            notebook.add(frame, text=title)
-            builder(frame)
-
-    # ----- Tab 1: Food Checker -----
-    def build_checker(self, frame):
-        ttk.Label(frame, text="Choose a cat food:").pack(anchor="w")
-        self.food_var = tk.StringVar()
-        ttk.Combobox(frame, textvariable=self.food_var, state="readonly",
-                     values=list(FOODS["name"]), width=40).pack(anchor="w", pady=5)
-        ttk.Button(frame, text="Check Food", command=self.check_food).pack(anchor="w")
-        self.checker_result = ttk.Label(frame, text="", justify="left", wraplength=540)
-        self.checker_result.pack(anchor="w", pady=10)
-
-    def check_food(self):
-        row_df = FOODS[FOODS["name"] == self.food_var.get()]
-        if row_df.empty:
-            messagebox.showwarning("No selection", "Please choose a food first.")
-            return
-        row = row_df.iloc[0]
-        text = (f"{row['name']}\n"
-                f"Calories: {row['kcal_per_cup']} kcal per cup\n"
-                f"Protein: {row['protein_pct']}%    Fat: {row['fat_pct']}%\n"
-                f"Ingredients: {row['ingredients']}\n\n")
-        found = find_harmful(row["ingredients"])
-        if found:
-            text += "WARNING: contains " + ", ".join(found) + ", which is toxic to cats."
+    if row["ingredients"] == "":
+        text += "No ingredient list on file, so the toxic-ingredient check could not run."
+    else:
+        found = find_toxic(row["ingredients"])
+        if len(found) > 0:
+            text += "WARNING: this food contains " + ", ".join(found) + ", which is toxic to cats."
         else:
-            text += "No listed harmful ingredients found."
-        self.checker_result.config(text=text)
+            text += "No toxic ingredients from our list were found."
 
-    # ----- Tab 2: Compare -----
-    def build_compare(self, frame):
-        names = list(FOODS["name"])
-        self.cmp_a = tk.StringVar()
-        self.cmp_b = tk.StringVar()
-
-        row = ttk.Frame(frame)
-        row.pack(anchor="w")
-        ttk.Label(row, text="Food A:").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(row, textvariable=self.cmp_a, state="readonly",
-                     values=names, width=24).grid(row=0, column=1, padx=5)
-        ttk.Label(row, text="Food B:").grid(row=1, column=0, sticky="w", pady=5)
-        ttk.Combobox(row, textvariable=self.cmp_b, state="readonly",
-                     values=names, width=24).grid(row=1, column=1, padx=5, pady=5)
-
-        ttk.Button(frame, text="Compare", command=self.compare_foods).pack(anchor="w")
-        self.compare_result = ttk.Label(frame, text="", justify="left", wraplength=540)
-        self.compare_result.pack(anchor="w", pady=10)
-
-    def compare_foods(self):
-        a_df = FOODS[FOODS["name"] == self.cmp_a.get()]
-        b_df = FOODS[FOODS["name"] == self.cmp_b.get()]
-        if a_df.empty or b_df.empty:
-            messagebox.showwarning("Missing selection", "Please choose two foods.")
-            return
-        a, b = a_df.iloc[0], b_df.iloc[0]
-
-        a_ings = {i.strip() for i in a["ingredients"].split(",")}
-        b_ings = {i.strip() for i in b["ingredients"].split(",")}
-
-        text = (f"{'':22}{a['name']:<24}{b['name']}\n"
-                f"{'Calories (kcal/cup)':<22}{str(a['kcal_per_cup']):<24}{b['kcal_per_cup']}\n"
-                f"{'Protein (%)':<22}{str(a['protein_pct']):<24}{b['protein_pct']}\n"
-                f"{'Fat (%)':<22}{str(a['fat_pct']):<24}{b['fat_pct']}\n\n"
-                f"Only in {a['name']}: {', '.join(sorted(a_ings - b_ings)) or 'none'}\n"
-                f"Only in {b['name']}: {', '.join(sorted(b_ings - a_ings)) or 'none'}\n"
-                f"Shared: {', '.join(sorted(a_ings & b_ings)) or 'none'}")
-        self.compare_result.config(text=text)
-
-    # ----- Tab 3: Calorie Calculator -----
-    def build_calculator(self, frame):
-        ttk.Label(frame, text="Cat's weight (kg):").pack(anchor="w")
-        self.calc_weight = tk.StringVar()
-        ttk.Entry(frame, textvariable=self.calc_weight, width=15).pack(anchor="w", pady=3)
-
-        ttk.Label(frame, text="Activity / life stage:").pack(anchor="w", pady=(8, 0))
-        self.calc_activity = tk.StringVar(value="Indoor, neutered")
-        ttk.Combobox(frame, textvariable=self.calc_activity, state="readonly",
-                     values=list(ACTIVITY_FACTORS), width=30).pack(anchor="w", pady=3)
-
-        ttk.Button(frame, text="Calculate", command=self.calculate).pack(anchor="w", pady=8)
-        self.calc_result = ttk.Label(frame, text="", justify="left", wraplength=540)
-        self.calc_result.pack(anchor="w")
-
-    def calculate(self):
-        weight = parse_positive_float(self.calc_weight.get(), "weight")
-        if weight is None:
-            return
-        activity = self.calc_activity.get()
-        rer = resting_energy(weight)
-        der = daily_calories(weight, activity)
-        self.calc_result.config(
-            text=f"Resting Energy Requirement (RER): {rer:.0f} kcal/day\n"
-                 f"Estimated daily calories ({activity}): {der:.0f} kcal/day\n\n"
-                 "This is a rough estimate. Ask your vet for a personalized plan.")
-
-    # ----- Tab 4: Cat MBTI -----
-    def build_mbti(self, frame):
-        ttk.Label(frame, text="Breed:").pack(anchor="w")
-        self.mbti_breed = tk.StringVar(value="Domestic Shorthair")
-        ttk.Combobox(frame, textvariable=self.mbti_breed, state="readonly",
-                     values=list(BREED_SCORES), width=30).pack(anchor="w", pady=3)
-
-        ttk.Label(frame, text="Weight (kg):").pack(anchor="w", pady=(8, 0))
-        self.mbti_weight = tk.StringVar()
-        ttk.Entry(frame, textvariable=self.mbti_weight, width=15).pack(anchor="w", pady=3)
-
-        ttk.Label(frame, text="Age (years):").pack(anchor="w", pady=(8, 0))
-        self.mbti_age = tk.StringVar()
-        ttk.Entry(frame, textvariable=self.mbti_age, width=15).pack(anchor="w", pady=3)
-
-        ttk.Button(frame, text="Find My Cat's Type", command=self.run_mbti).pack(anchor="w", pady=8)
-        self.mbti_result = ttk.Label(frame, text="", justify="left", wraplength=540)
-        self.mbti_result.pack(anchor="w")
-
-    def run_mbti(self):
-        weight = parse_positive_float(self.mbti_weight.get(), "weight")
-        age = parse_positive_float(self.mbti_age.get(), "age")
-        if weight is None or age is None:
-            return
-        mbti_type = cat_mbti(self.mbti_breed.get(), weight, age)
-        lines = [f"{letter}: {TRAIT_NAMES[letter]}" for letter in mbti_type]
-        self.mbti_result.config(
-            text=f"Your cat's type: {mbti_type}\n" + "\n".join(lines) +
-                 "\n\nFor fun only. This is not a scientific personality test.")
+    checker_result.config(text=text)
 
 
-if __name__ == "__main__":
-    PawCheckApp().mainloop()
+def compare_foods():
+    a = get_food(compare_a.get())
+    b = get_food(compare_b.get())
+
+    # Turn each ingredient list into a Python list of ingredient names
+    a_list = [item.strip() for item in a["ingredients"].split(",") if item.strip() != ""]
+    b_list = [item.strip() for item in b["ingredients"].split(",") if item.strip() != ""]
+
+    only_a = [item for item in a_list if item not in b_list]
+    only_b = [item for item in b_list if item not in a_list]
+
+    text = (
+        f"Calories per kg:  {a['name']}: {show_value(a['kcal_per_kg'], '')}   |   "
+        f"{b['name']}: {show_value(b['kcal_per_kg'], '')}\n"
+        f"Protein (minimum):  {show_value(a['protein_min_pct'], '%')}   |   "
+        f"{show_value(b['protein_min_pct'], '%')}\n"
+        f"Fat (minimum):  {show_value(a['fat_min_pct'], '%')}   |   "
+        f"{show_value(b['fat_min_pct'], '%')}\n\n"
+    )
+
+    if len(a_list) == 0 or len(b_list) == 0:
+        text += "One or both ingredient lists are not on file, so they cannot be compared."
+    else:
+        text += f"Only in {a['name']}:\n{', '.join(only_a) or 'nothing'}\n\n"
+        text += f"Only in {b['name']}:\n{', '.join(only_b) or 'nothing'}"
+
+    compare_result.config(text=text)
+
+
+def calculate_button_clicked():
+    try:
+        weight = float(weight_entry.get())
+    except ValueError:
+        messagebox.showerror("Invalid weight", "Please type your cat's weight as a number, such as 4.5")
+        return
+
+    if weight <= 0:
+        messagebox.showerror("Invalid weight", "The weight must be more than 0.")
+        return
+
+    rer, daily = calculate_calories(weight, activity_choice.get())
+    calorie_result.config(
+        text=f"Resting energy (RER): {rer:.0f} calories per day\n"
+             f"Estimated daily calories: {daily:.0f} calories per day\n\n"
+             "This is a rough estimate. Ask your vet for a plan made for your cat."
+    )
+
+
+def mbti_button_clicked():
+    try:
+        weight = float(mbti_weight_entry.get())
+        age = float(mbti_age_entry.get())
+    except ValueError:
+        messagebox.showerror("Invalid input", "Please type the weight and age as numbers.")
+        return
+
+    cat_type = make_cat_type(breed_choice.get(), weight, age)
+    lines = [f"{letter}: {TRAIT_NAMES[letter]}" for letter in cat_type]
+    mbti_result.config(
+        text=f"Your cat's type: {cat_type}\n" + "\n".join(lines) +
+             "\n\nFor fun only. This is not a scientific personality test."
+    )
+
+
+# ---------- 5. Build the window ----------
+window = tk.Tk()
+window.title("PawCheck")
+window.geometry("640x560")
+
+notebook = ttk.Notebook(window)
+notebook.pack(fill="both", expand=True, padx=10, pady=10)
+
+# --- Tab 1: Food Checker ---
+checker_tab = ttk.Frame(notebook, padding=15)
+notebook.add(checker_tab, text="Food Checker")
+
+ttk.Label(checker_tab, text="Choose a cat food:").pack(anchor="w")
+food_choice = tk.StringVar(value=food_names[0])
+ttk.Combobox(checker_tab, textvariable=food_choice, values=food_names,
+             state="readonly", width=70).pack(anchor="w", pady=5)
+ttk.Button(checker_tab, text="Check This Food", command=check_food).pack(anchor="w")
+checker_result = ttk.Label(checker_tab, text="", justify="left", wraplength=580)
+checker_result.pack(anchor="w", pady=10)
+
+# --- Tab 2: Compare Foods ---
+compare_tab = ttk.Frame(notebook, padding=15)
+notebook.add(compare_tab, text="Compare Foods")
+
+ttk.Label(compare_tab, text="First food:").pack(anchor="w")
+compare_a = tk.StringVar(value=food_names[0])
+ttk.Combobox(compare_tab, textvariable=compare_a, values=food_names,
+             state="readonly", width=70).pack(anchor="w", pady=3)
+
+ttk.Label(compare_tab, text="Second food:").pack(anchor="w", pady=(8, 0))
+compare_b = tk.StringVar(value=food_names[1])
+ttk.Combobox(compare_tab, textvariable=compare_b, values=food_names,
+             state="readonly", width=70).pack(anchor="w", pady=3)
+
+ttk.Button(compare_tab, text="Compare", command=compare_foods).pack(anchor="w", pady=8)
+compare_result = ttk.Label(compare_tab, text="", justify="left", wraplength=580)
+compare_result.pack(anchor="w", pady=5)
+
+# --- Tab 3: Calorie Calculator ---
+calc_tab = ttk.Frame(notebook, padding=15)
+notebook.add(calc_tab, text="Calorie Calculator")
+
+ttk.Label(calc_tab, text="Cat's weight in kg:").pack(anchor="w")
+weight_entry = ttk.Entry(calc_tab, width=15)
+weight_entry.pack(anchor="w", pady=3)
+
+ttk.Label(calc_tab, text="Activity level:").pack(anchor="w", pady=(8, 0))
+activity_choice = tk.StringVar(value="Indoor, neutered")
+ttk.Combobox(calc_tab, textvariable=activity_choice, values=list(ACTIVITY_LEVELS),
+             state="readonly", width=30).pack(anchor="w", pady=3)
+
+ttk.Button(calc_tab, text="Calculate", command=calculate_button_clicked).pack(anchor="w", pady=8)
+calorie_result = ttk.Label(calc_tab, text="", justify="left", wraplength=580)
+calorie_result.pack(anchor="w")
+
+# --- Tab 4: Cat Personality (MBTI) ---
+mbti_tab = ttk.Frame(notebook, padding=15)
+notebook.add(mbti_tab, text="Cat Personality")
+
+ttk.Label(mbti_tab, text="Breed:").pack(anchor="w")
+breed_choice = tk.StringVar(value="Domestic Shorthair")
+ttk.Combobox(mbti_tab, textvariable=breed_choice, values=list(BREED_TYPES),
+             state="readonly", width=30).pack(anchor="w", pady=3)
+
+ttk.Label(mbti_tab, text="Weight in kg:").pack(anchor="w", pady=(8, 0))
+mbti_weight_entry = ttk.Entry(mbti_tab, width=15)
+mbti_weight_entry.pack(anchor="w", pady=3)
+
+ttk.Label(mbti_tab, text="Age in years:").pack(anchor="w", pady=(8, 0))
+mbti_age_entry = ttk.Entry(mbti_tab, width=15)
+mbti_age_entry.pack(anchor="w", pady=3)
+
+ttk.Button(mbti_tab, text="Find My Cat's Type", command=mbti_button_clicked).pack(anchor="w", pady=8)
+mbti_result = ttk.Label(mbti_tab, text="", justify="left", wraplength=580)
+mbti_result.pack(anchor="w")
+
+window.mainloop()
